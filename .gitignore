@@ -17,3 +17,7 @@ __pycache__/
 # Environment variables and secrets
 .env
 .env.*
+
+# Pretrained YOLO & Checkpoints 
+models/pretrained/*.pt
+checkpoints/
