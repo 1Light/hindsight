@@ -33,8 +33,6 @@ An image qualifies as an initial X-ray if it satisfies all three rules.
 
 An image satisfying I1–I3 is classified as `initial`.
 
-Cast-tagged initial images are allowed.
-
 An initial-tagged image that fails I2 or I3 is excluded rather than reclassified as a follow-up.
 
 ## 4. Eligible Follow-Up X-Rays
@@ -47,12 +45,10 @@ An image qualifies as a follow-up if it satisfies all six rules.
 | F2 | The image does not have a `diagnosis_uncertain` tag. |
 | F3 | Its patient has at least one eligible initial X-ray satisfying I1–I3. |
 | F4 | Its `study_number` is greater than the patient's earliest eligible initial-study number. |
-| F5 | No image belonging to the same patient and study has an `initial_exam` tag. |
+| F5 | If multiple images belong to the same patient and study, none of them have an `initial_exam` tag. |
 | F6 | Its image, metadata, and annotation records are valid. |
 
 An image satisfying F1–F6 is classified as `followup`.
-
-Both cast-tagged and non-cast-tagged follow-ups are allowed.
 
 ### Interpretation of Follow-Ups
 
@@ -60,13 +56,13 @@ An eligible follow-up is an image from a later recorded examination of a patient
 
 The metadata does not establish that the later examination concerns the same injury. Therefore, these images are identified using examination order, not clinically verified as follow-ups of the same fracture.
 
-### Mixed-Status Studies
+### Clarification of Rule F5
 
 A study may contain multiple X-rays, potentially including images of different wrists.
 
 If one image has an `initial_exam` tag and another image in the same patient-study does not, the untagged image is not automatically considered either initial or follow-up.
 
-- The untagged image fails F5 and is excluded unless it has already failed an earlier follow-up rule.
+- The untagged image does not satisfy F5 and is excluded.
 - The initial-tagged image remains eligible if it satisfies I1–I3.
 
 ## 5. Record Validity
@@ -86,11 +82,7 @@ Dataset-level integrity errors that prevent reliable classification must stop co
 
 ## 6. Classification and Exclusion Order
 
-Use the presence of `initial_exam` to determine whether to evaluate initial rules (I1–I3) or follow-up rules (F1–F6).
-
-Evaluate the applicable rules in their listed order. If all pass, the image enters `cohort.csv`. Otherwise, it enters `excluded.csv`, with the first failed rule recorded in `failed_rule`.
-
-Neither cast status nor the presence of non-fracture object classes affects eligibility.
+The eligibility rules are evaluated in their listed order. If all applicable rules pass, the image enters `cohort.csv`. Otherwise, it enters `excluded.csv`, with the first failed rule recorded in `failed_rule`.
 
 ## 7. Required Outputs
 
@@ -139,8 +131,6 @@ The project performs single-class object detection. Fracture is the only target 
 Images without annotated fracture bounding boxes remain eligible and serve as negative examples for fracture localization.
 
 An image may contain an AO fracture classification without an annotated fracture bounding box. Such images are not excluded solely for lacking fracture boxes because a confirmed fracture may not be clearly visible in every X-ray view.
-
-Cast tags do not affect cohort eligibility. Cast status is retained for constructing the experimental arms later.
 
 No train/validation/test assignments, sampling, pixel preprocessing, or YOLO-label conversion occur during cohort construction.
 
