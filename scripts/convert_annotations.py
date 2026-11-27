@@ -6,48 +6,25 @@ import os
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[1]
 RAW_DIR = ROOT / "data" / "raw"
-PROCESSED_DIR = ROOT / "data" / "processed"
-OUTPUT_DIR = ROOT / "data" / "preprocessed"
-
-COHORTS = {
-    "cohort.csv": (
-        OUTPUT_DIR / "images",
-        OUTPUT_DIR / "labels",
-    ),
-    "metal_cohort.csv": (
-        OUTPUT_DIR / "metal_images",
-        OUTPUT_DIR / "metal_labels",
-    ),
-}
+INPUT = ROOT / "data" / "processed" / "cohort.csv"
+IMAGE_DIR = ROOT / "data" / "preprocessed" / "images"
+LABEL_DIR = ROOT / "data" / "preprocessed" / "labels"
 
 
 def convert_fracture_box(obj, width, height):
     """Convert a Supervisely fracture rectangle into a YOLO label line."""
 
-    exterior = obj["points"]["exterior"]
+    (x1, y1), (x2, y2) = obj["points"]["exterior"]
 
-    if len(exterior) != 2 or any(len(point) != 2 for point in exterior):
-        raise ValueError("Expected exactly two bounding-box corner points.")
+    if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
+        raise ValueError(f"Invalid fracture box: {(x1, y1, x2, y2)}")
 
-    (x1, y1), (x2, y2) = exterior
-
-    x_min, x_max = sorted((float(x1), float(x2)))
-    y_min, y_max = sorted((float(y1), float(y2)))
-
-    if not (
-        0 <= x_min < x_max <= width
-        and 0 <= y_min < y_max <= height
-    ):
-        raise ValueError(
-            f"Invalid fracture box: {(x_min, y_min, x_max, y_max)}"
-        )
-
-    x_center = (x_min + x_max) / (2 * width)
-    y_center = (y_min + y_max) / (2 * height)
-    box_width = (x_max - x_min) / width
-    box_height = (y_max - y_min) / height
+    x_center = (x1 + x2) / (2 * width)
+    y_center = (y1 + y2) / (2 * height)
+    box_width = (x2 - x1) / width
+    box_height = (y2 - y1) / height
 
     return (
         f"0 {x_center:.6f} {y_center:.6f} "
@@ -55,37 +32,29 @@ def convert_fracture_box(obj, width, height):
     )
 
 
-def convert_cohort(csv_name, image_dir, label_dir):
-    """Generate one YOLO label file for every image in a cohort."""
-
-    with (PROCESSED_DIR / csv_name).open(newline="") as file:
+def main():
+    with INPUT.open(newline="", encoding="utf-8") as file:
         records = list(csv.DictReader(file))
 
     images_with_fractures = 0
     images_without_fractures = 0
     total_fracture_boxes = 0
-    written_paths = set()
 
-    print(f"\nProcessing {csv_name}: {len(records):,} images")
+    print(f"Converting annotations for {len(records):,} eligible images...")
 
     for index, row in enumerate(records, start=1):
         source_image = ROOT / row["image_path"]
         source_annotation = ROOT / row["annotation_path"]
 
-        # Match label paths to the preprocessed image directory structure.
+        # Preserve the original directory structure.
         relative_path = source_image.relative_to(RAW_DIR)
-        processed_image = image_dir / relative_path
-        target = (label_dir / relative_path).with_suffix(".txt")
+        processed_image = IMAGE_DIR / relative_path
+        target = (LABEL_DIR / relative_path).with_suffix(".txt")
 
         if not processed_image.is_file():
             raise FileNotFoundError(
                 f"Preprocessed image not found: {processed_image}"
             )
-
-        if target in written_paths:
-            raise ValueError(f"Duplicate label path: {target}")
-
-        written_paths.add(target)
 
         with source_annotation.open(encoding="utf-8") as file:
             annotation = json.load(file)
@@ -93,29 +62,22 @@ def convert_cohort(csv_name, image_dir, label_dir):
         width = annotation["size"]["width"]
         height = annotation["size"]["height"]
 
-        if width <= 0 or height <= 0:
-            raise ValueError(
-                f"Invalid image dimensions: {source_annotation}"
-            )
-
-        fracture_objects = [
-            obj for obj in annotation.get("objects", [])
-            if obj.get("classTitle") == "fracture"
+        # Convert only fracture annotations.
+        lines = [
+            convert_fracture_box(obj, width, height)
+            for obj in annotation["objects"]
+            if obj["classTitle"] == "fracture"
         ]
 
-        try:
-            lines = [
-                convert_fracture_box(obj, width, height)
-                for obj in fracture_objects
-            ]
-        except (KeyError, TypeError, ValueError) as error:
+        # Verify consistency with the eligible cohort.
+        if len(lines) != int(row["fracture_count"]):
             raise ValueError(
-                f"Invalid fracture annotation: {source_annotation}"
-            ) from error
+                f"Fracture count mismatch: {source_annotation}"
+            )
 
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        # Write atomically to prevent incomplete label files.
+        # Save atomically to prevent incomplete label files.
         temporary = target.with_name(target.name + ".tmp")
 
         try:
@@ -137,21 +99,12 @@ def convert_cohort(csv_name, image_dir, label_dir):
         if index % 500 == 0 or index == len(records):
             print(f"  {index:,}/{len(records):,} images processed")
 
+    print("\nAnnotation conversion complete")
     print(f"Images with fracture boxes: {images_with_fractures:,}")
     print(f"Images without fracture boxes: {images_without_fractures:,}")
     print(f"Total fracture boxes: {total_fracture_boxes:,}")
-    print(f"Label files created: {len(written_paths):,}")
-
-    return len(written_paths)
-
-
-def main():
-    total = 0
-
-    for csv_name, (image_dir, label_dir) in COHORTS.items():
-        total += convert_cohort(csv_name, image_dir, label_dir)
-
-    print(f"\nFinished generating {total:,} YOLO label files.")
+    print(f"Label files created: {len(records):,}")
+    print(f"Output: {LABEL_DIR.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

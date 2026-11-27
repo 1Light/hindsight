@@ -1,4 +1,3 @@
-
 # Convert eligible 16-bit X-rays into 8-bit grayscale images using per-image percentile scaling.
 
 import csv
@@ -9,90 +8,72 @@ import numpy as np
 from PIL import Image
 
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[1]
 RAW_DIR = ROOT / "data" / "raw"
-PROCESSED_DIR = ROOT / "data" / "processed"
-OUTPUT_DIR = ROOT / "data" / "preprocessed"
-
-COHORTS = {
-    "cohort.csv": OUTPUT_DIR / "images",
-    "metal_cohort.csv": OUTPUT_DIR / "metal_images",
-}
+INPUT = ROOT / "data" / "processed" / "cohort.csv"
+OUTPUT_DIR = ROOT / "data" / "preprocessed" / "images"
 
 
 def convert_to_grayscale(image):
-    """Convert a 16-bit X-ray to 8-bit grayscale using its own P1 and P99."""
+    """Convert a 16-bit X-ray to 8-bit grayscale using P1 and P99."""
 
     pixels = np.asarray(image, dtype=np.float32)
     p1, p99 = np.percentile(pixels, [1, 99])
 
     if p99 > p1:
         scaled = np.clip((pixels - p1) / (p99 - p1), 0, 1)
-        grayscale = np.round(scaled * 255).astype(np.uint8)
     else:
-        # Fall back to fixed-range scaling if the percentile range is zero.
-        grayscale = np.round(
-            np.clip(pixels / 65535, 0, 1) * 255
-        ).astype(np.uint8)
+        # Use direct conversion when the percentile range is zero.
+        scaled = np.clip(pixels / 65535, 0, 1)
+
+    grayscale = np.round(scaled * 255).astype(np.uint8)
 
     return Image.fromarray(grayscale)
 
 
-def preprocess_cohort(csv_name, destination):
-    """Preprocess one cohort without modifying the original images."""
-
-    with (PROCESSED_DIR / csv_name).open(newline="") as file:
+def main():
+    with INPUT.open(newline="", encoding="utf-8") as file:
         records = list(csv.DictReader(file))
 
     converted = 0
     skipped = 0
 
-    print(f"\nProcessing {csv_name}: {len(records):,} images")
+    print(f"Preprocessing {len(records):,} eligible images...")
 
     for index, row in enumerate(records, start=1):
-        source = (ROOT / row["image_path"]).resolve()
+        source = ROOT / row["image_path"]
 
-        # Preserve source subdirectories to prevent filename collisions.
-        relative_path = source.relative_to(RAW_DIR.resolve())
-        target = destination / relative_path
+        # Preserve the original directory structure.
+        relative_path = source.relative_to(RAW_DIR)
+        target = OUTPUT_DIR / relative_path
 
         if target.exists():
             skipped += 1
-            continue
+        else:
+            with Image.open(source) as image:
+                converted_image = convert_to_grayscale(image)
 
-        with Image.open(source) as image:
-            converted_image = convert_to_grayscale(image)
+            target.parent.mkdir(parents=True, exist_ok=True)
 
-        target.parent.mkdir(parents=True, exist_ok=True)
+            # Save atomically to prevent incomplete output files.
+            temporary = target.with_name(target.name + ".tmp")
 
-        # Save atomically to avoid incomplete output files.
-        temporary = target.with_name(target.name + ".tmp")
+            try:
+                converted_image.save(temporary, format="PNG")
+                os.replace(temporary, target)
+            finally:
+                temporary.unlink(missing_ok=True)
 
-        try:
-            converted_image.save(temporary, format="PNG")
-            os.replace(temporary, target)
-        finally:
-            temporary.unlink(missing_ok=True)
-
-        converted += 1
+            converted += 1
 
         if index % 500 == 0 or index == len(records):
             print(f"  {index:,}/{len(records):,} images processed")
 
+    print("\nPreprocessing complete")
     print(f"Converted: {converted:,}")
     print(f"Already present: {skipped:,}")
     print(f"Total: {converted + skipped:,}")
-
-    return len(records)
-
-
-def main():
-    total = 0
-
-    for csv_name, destination in COHORTS.items():
-        total += preprocess_cohort(csv_name, destination)
-
-    print(f"\nFinished preprocessing {total:,} images.")
+    print(f"Output: {OUTPUT_DIR.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
