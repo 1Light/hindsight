@@ -1,4 +1,3 @@
-
 """Create a fixed, stratified patient-level split for Hindsight.
 
 Rules: docs/splitting_rules.md
@@ -7,9 +6,10 @@ Output: data/processed/patient_splits.csv
 """
 
 import csv
-import random
 from collections import Counter, defaultdict
 from pathlib import Path
+
+from sklearn.model_selection import train_test_split
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,196 +17,91 @@ INPUT = ROOT / "data" / "processed" / "cohort.csv"
 OUTPUT = ROOT / "data" / "processed" / "patient_splits.csv"
 
 SEED = 42
-PROPORTIONS = (0.70, 0.15, 0.15)
 SPLITS = ("train", "val", "test")
 
 
-def load_patient_groups():
-    """Group images by patient and calculate stratification characteristics."""
+def load_patients():
+    """Group eligible images by patient."""
     patients = defaultdict(list)
 
     with INPUT.open(encoding="utf-8", newline="") as file:
-        reader = csv.DictReader(file)
-
-        for row in reader:
+        for row in csv.DictReader(file):
             patients[row["patient_id"]].append(row)
 
-    if not patients:
-        raise ValueError("The input cohort is empty.")
-
-    groups = defaultdict(list)
-
-    for patient_id, images in patients.items():
-        initial_fracture = any(
-            row["image_type"] == "initial"
-            and int(row["fracture_count"]) > 0
-            for row in images
-        )
-
-        has_followup = any(
-            row["image_type"] == "followup"
-            for row in images
-        )
-
-        cast_followup = any(
-            row["image_type"] == "followup"
-            and row["cast"] == "1"
-            for row in images
-        )
-
-        if cast_followup and not has_followup:
-            raise ValueError(
-                f"Patient {patient_id} has inconsistent follow-up metadata."
-            )
-
-        group = (initial_fracture, has_followup, cast_followup)
-        groups[group].append(patient_id)
-
-    return patients, groups
+    return patients
 
 
-def allocate_counts(group_sizes):
-    """Allocate patients proportionally, preserving exact overall split sizes.
+def get_stratum(images):
+    """Determine the three stratification characteristics of a patient."""
+    initial_fracture = any(
+        row["image_type"] == "initial"
+        and int(row["fracture_count"]) > 0
+        for row in images
+    )
 
-    Uses largest-remainder allocation for every group, then adjusts
-    rounding differences to reach the overall target split sizes.
-    """
-    total = sum(group_sizes.values())
+    has_followup = any(
+        row["image_type"] == "followup"
+        for row in images
+    )
 
-    # Train receives the remainder after assigning the two 15% shares.
-    n_val = round(total * PROPORTIONS[1])
-    n_test = round(total * PROPORTIONS[2])
+    cast_followup = any(
+        row["image_type"] == "followup"
+        and row["cast"] == "1"
+        for row in images
+    )
 
-    targets = {
-        "train": total - n_val - n_test,
-        "val": n_val,
-        "test": n_test,
+    return (
+        int(initial_fracture),
+        int(has_followup),
+        int(cast_followup),
+    )
+
+
+def create_split(patients):
+    """Create a stratified 70/15/15 patient-level split."""
+    patient_ids = sorted(patients)
+
+    strata = {
+        patient_id: get_stratum(patients[patient_id])
+        for patient_id in patient_ids
     }
 
-    allocations = {}
-    remainders = {}
+    labels = {
+        patient_id: "".join(map(str, strata[patient_id]))
+        for patient_id in patient_ids
+    }
 
-    for group, size in group_sizes.items():
-        exact = {
-            split: size * proportion
-            for split, proportion in zip(SPLITS, PROPORTIONS)
-        }
+    # Split patients into 70% training and 30% remaining.
+    train, remaining = train_test_split(
+        patient_ids,
+        test_size=2 * round(len(patient_ids) * 0.15),
+        random_state=SEED,
+        stratify=[labels[p] for p in patient_ids],
+    )
 
-        counts = {
-            split: int(exact[split])
-            for split in SPLITS
-        }
+    # Divide the remaining patients equally into validation and test.
+    val, test = train_test_split(
+        remaining,
+        test_size=0.5,
+        random_state=SEED,
+        stratify=[labels[p] for p in remaining],
+    )
 
-        fractions = {
-            split: exact[split] - counts[split]
-            for split in SPLITS
-        }
-
-        remaining = size - sum(counts.values())
-
-        for split in sorted(
-            SPLITS,
-            key=lambda s: (-fractions[s], SPLITS.index(s)),
-        )[:remaining]:
-            counts[split] += 1
-
-        allocations[group] = counts
-        remainders[group] = fractions
-
-    # Correct any small global rounding differences without changing
-    # the total patient count of an individual stratum.
-    while True:
-        current = {
-            split: sum(a[split] for a in allocations.values())
-            for split in SPLITS
-        }
-
-        deficits = {
-            split: targets[split] - current[split]
-            for split in SPLITS
-        }
-
-        receivers = [s for s in SPLITS if deficits[s] > 0]
-        donors = [s for s in SPLITS if deficits[s] < 0]
-
-        if not receivers and not donors:
-            break
-
-        receiver = receivers[0]
-        donor = donors[0]
-
-        candidates = [
-            group
-            for group in allocations
-            if allocations[group][donor] > 0
-        ]
-
-        if not candidates:
-            raise ValueError("Unable to satisfy global split targets.")
-
-        # Prefer moving a patient where rounding least favors the donor
-        # and most favors the receiving split.
-        group = max(
-            candidates,
-            key=lambda g: (
-                remainders[g][receiver] - remainders[g][donor],
-                group_sizes[g],
-            ),
+    assignments = {
+        patient_id: split
+        for split, ids in (
+            ("train", train),
+            ("val", val),
+            ("test", test),
         )
+        for patient_id in ids
+    }
 
-        allocations[group][donor] -= 1
-        allocations[group][receiver] += 1
-
-    return allocations, targets
-
-
-def create_split(groups, allocations):
-    """Shuffle within each stratum and assign patients using seed 42."""
-    rng = random.Random(SEED)
-    assignments = {}
-
-    for group in sorted(groups):
-        patient_ids = sorted(groups[group])
-        rng.shuffle(patient_ids)
-
-        counts = allocations[group]
-
-        n_train = counts["train"]
-        n_val = counts["val"]
-
-        for patient_id in patient_ids[:n_train]:
-            assignments[patient_id] = "train"
-
-        for patient_id in patient_ids[n_train:n_train + n_val]:
-            assignments[patient_id] = "val"
-
-        for patient_id in patient_ids[n_train + n_val:]:
-            assignments[patient_id] = "test"
-
-    return assignments
-
-
-def verify_split(patients, assignments, targets):
-    """Check coverage, exact split sizes, and patient-level uniqueness."""
-    if set(patients) != set(assignments):
-        raise ValueError("Some patients are missing or unexpectedly assigned.")
-
-    counts = Counter(assignments.values())
-
-    for split, expected in targets.items():
-        if counts[split] != expected:
-            raise ValueError(
-                f"Incorrect {split} size: {counts[split]} != {expected}"
-            )
-
-    if set(counts) != set(SPLITS):
-        raise ValueError("Unexpected or missing split labels.")
-
-    return counts
+    return assignments, strata
 
 
 def save_split(assignments):
-    """Write one deterministic assignment per patient."""
+    """Save one split assignment per patient."""
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
 
     with OUTPUT.open("w", encoding="utf-8", newline="") as file:
@@ -219,36 +114,40 @@ def save_split(assignments):
 
 def main():
     print("Reading eligible cohort...")
-    patients, groups = load_patient_groups()
+    patients = load_patients()
 
-    print(f"Patients: {len(patients):,}")
-    print(f"Stratification groups: {len(groups)}")
+    assignments, strata = create_split(patients)
 
-    allocations, targets = allocate_counts({
-        group: len(ids)
-        for group, ids in groups.items()
-    })
+    # Verify that every patient has a split assignment.
+    if set(assignments) != set(patients):
+        raise ValueError("Patient assignments are incomplete.")
 
-    assignments = create_split(groups, allocations)
-    counts = verify_split(patients, assignments, targets)
-
+    counts = Counter(assignments.values())
     save_split(assignments)
 
-    print("\nPatient split complete:")
+    print("\nPatient split complete")
+    print(f"Total patients: {len(patients):,}")
+
     for split in SPLITS:
         count = counts[split]
-        print(f"  {split}: {count:,} patients "
-              f"({count / len(patients) * 100:.2f}%)")
+        percentage = count / len(patients) * 100
+        print(f"  {split}: {count:,} patients ({percentage:.2f}%)")
+
+    # Report the distribution of each stratification group.
+    breakdown = Counter(
+        (strata[patient_id], split)
+        for patient_id, split in assignments.items()
+    )
 
     print("\nStratification breakdown:")
-    print("Initial fracture | Follow-up | Cast follow-up | "
-          "Train | Val | Test")
+    print("Initial fracture | Follow-up | Cast follow-up | Train | Val | Test")
 
-    for group in sorted(groups):
-        a = allocations[group]
+    for group in sorted(set(strata.values())):
         print(
-            f"{int(group[0])} | {int(group[1])} | {int(group[2])} | "
-            f"{a['train']} | {a['val']} | {a['test']}"
+            f"{group[0]} | {group[1]} | {group[2]} | "
+            f"{breakdown[group, 'train']} | "
+            f"{breakdown[group, 'val']} | "
+            f"{breakdown[group, 'test']}"
         )
 
     print(f"\nSaved: {OUTPUT.relative_to(ROOT)}")

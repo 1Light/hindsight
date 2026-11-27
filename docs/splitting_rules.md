@@ -2,7 +2,7 @@
 
 ## 1. Data Source
 
-Use `data/processed/cohort.csv`, containing the eligible main-project images. The metal cohort and excluded images are not included.
+Use `data/processed/cohort.csv`, containing all eligible initial and follow-up X-rays.
 
 ## 2. Splitting Rules
 
