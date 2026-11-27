@@ -1,3 +1,9 @@
 Pillow==11.3.0
 numpy==1.26.4
 matplotlib==3.10.8
+ipykernel==7.4.0
+torch==2.11.0
+torchvision==0.26.0
+ultralytics==8.4.216
+scikit-learn==1.9.1
+PyYAML==6.0.4
