@@ -1,4 +1,4 @@
-"""Build Hindsight's main, metal, and excluded dataset cohorts.
+"""Build Hindsight's eligible and excluded dataset cohorts.
 
 Eligibility rules: docs/eligibility_rules.md
 The original dataset is never modified.
@@ -10,7 +10,7 @@ import math
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,11 +20,6 @@ ANNOTATIONS = RAW / "folder_structure" / "supervisely" / "wrist" / "ann"
 
 MAIN_COLUMNS = [
     "filestem", "patient_id", "study_number", "image_type",
-    "cast", "fracture_count", "image_path", "annotation_path",
-]
-
-METAL_COLUMNS = [
-    "filestem", "patient_id", "study_number", "metal",
     "cast", "fracture_count", "image_path", "annotation_path",
 ]
 
@@ -165,18 +160,16 @@ def inspect_records(rows, images):
         image_path = images[stem]
         annotation_path = ANNOTATIONS / f"{stem}.json"
 
-        # Invalid annotation structure prevents reliable metal-patient
-        # identification, so stop rather than classify incorrectly.
+        # Stop if the annotation cannot be interpreted reliably.
         try:
             ann, tags, objects = read_annotation(annotation_path)
             width = ann["size"]["width"]
             height = ann["size"]["height"]
+
             fracture_count = sum(
                 obj["classTitle"] == "fracture" for obj in objects
             )
-            metal = any(
-                obj["classTitle"] == "metal" for obj in objects
-            )
+
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ValueError(
                 f"Cannot interpret annotation for {stem}: {exc}"
@@ -186,7 +179,8 @@ def inspect_records(rows, images):
 
         try:
             with Image.open(image_path) as image:
-                image.load()  # Decode the actual image data.
+                image.load()
+
                 if image.size != (width, height):
                     valid = False
 
@@ -197,7 +191,7 @@ def inspect_records(rows, images):
             ):
                 valid = False
 
-        except (OSError, ValueError, UnidentifiedImageError):
+        except (OSError, ValueError, KeyError, TypeError):
             valid = False
 
         records.append({
@@ -206,7 +200,6 @@ def inspect_records(rows, images):
             "study_number": row["study_number"],
             "tags": tags,
             "valid": valid,
-            "metal": int(metal),
             "cast": int("cast" in tags),
             "fracture_count": fracture_count,
             "image_path": relative_path(image_path),
@@ -220,7 +213,7 @@ def inspect_records(rows, images):
 
 
 def classify_records(records):
-    """Apply M1, I1-I3, and F1-F6 in their documented order."""
+    """Apply I1-I3 and F1-F6 to all images."""
     patients = defaultdict(list)
     studies = defaultdict(list)
 
@@ -231,20 +224,10 @@ def classify_records(records):
         patients[patient].append(record)
         studies[(patient, study)].append(record)
 
-    # M1: Reserve entire patients with annotated metal.
-    metal_patients = {
-        patient
-        for patient, images in patients.items()
-        if any(image["metal"] for image in images)
-    }
-
-    # Identify eligible initial examinations before considering follow-ups.
+    # Identify the earliest eligible initial study for each patient.
     earliest_initial = {}
 
     for patient, images in patients.items():
-        if patient in metal_patients:
-            continue
-
         initial_studies = [
             image["study_number"]
             for image in images
@@ -257,7 +240,6 @@ def classify_records(records):
             earliest_initial[patient] = min(initial_studies)
 
     main = []
-    metal_cohort = []
     excluded = []
 
     for record in records:
@@ -274,22 +256,18 @@ def classify_records(records):
             )
         }
 
-        if patient in metal_patients:
-            metal_cohort.append({
-                **common,
-                "metal": record["metal"],
-            })
-            continue
-
         failed_rule = None
         image_type = None
 
+        # Apply the eligibility rules to every image.
         if "initial_exam" in tags:
             # I1 is satisfied. Evaluate I2, then I3.
             if "diagnosis_uncertain" in tags:
                 failed_rule = "I2"
+
             elif not record["valid"]:
                 failed_rule = "I3"
+
             else:
                 image_type = "initial"
 
@@ -317,17 +295,11 @@ def classify_records(records):
                 image_type = "followup"
 
         if failed_rule:
-            excluded.append({
-                **common,
-                "failed_rule": failed_rule,
-            })
+            excluded.append({**common, "failed_rule": failed_rule})
         else:
-            main.append({
-                **common,
-                "image_type": image_type,
-            })
+            main.append({**common, "image_type": image_type})
 
-    return main, metal_cohort, excluded
+    return main, excluded
 
 
 def write_csv(path, rows, columns):
@@ -349,46 +321,31 @@ def main():
     records = inspect_records(rows, images)
 
     print("Applying eligibility rules...")
-    main_rows, metal_rows, excluded_rows = classify_records(records)
+    main_rows, excluded_rows = classify_records(records)
 
-    # Every original image must have exactly one classification.
-    groups = [main_rows, metal_rows, excluded_rows]
-    all_ids = [
-        row["filestem"]
-        for group in groups
-        for row in group
-    ]
-
-    if len(all_ids) != len(records) or len(set(all_ids)) != len(records):
+    # Every original image must appear exactly once in the outputs.
+    all_ids = [row["filestem"] for row in main_rows + excluded_rows]
+    if len(all_ids) != len(records) or set(all_ids) != {
+        record["filestem"] for record in records
+    }:
         raise ValueError("Cohort classification is incomplete or duplicated.")
 
-    main_patients = {row["patient_id"] for row in main_rows}
-    metal_patients = {row["patient_id"] for row in metal_rows}
-
-    if main_patients & metal_patients:
-        raise ValueError("Patient overlap between main and metal cohorts.")
-
     write_csv(OUTPUT / "cohort.csv", main_rows, MAIN_COLUMNS)
-    write_csv(OUTPUT / "metal_cohort.csv", metal_rows, METAL_COLUMNS)
     write_csv(OUTPUT / "excluded.csv", excluded_rows, EXCLUDED_COLUMNS)
 
-    types = Counter(row["image_type"] for row in main_rows)
-    reasons = Counter(row["failed_rule"] for row in excluded_rows)
+    image_types = Counter(row["image_type"] for row in main_rows)
+    exclusion_reasons = Counter(row["failed_rule"] for row in excluded_rows)
 
     print("\nCohort construction complete")
     print(f"Original images: {len(records):,}")
-    print(f"Eligible initial: {types['initial']:,}")
-    print(f"Eligible follow-up: {types['followup']:,}")
-    print(f"Main cohort: {len(main_rows):,} images, "
-          f"{len(main_patients):,} patients")
-    print(f"Metal cohort: {len(metal_rows):,} images, "
-          f"{len(metal_patients):,} patients")
-    print(f"Metal-annotated images: "
-          f"{sum(row['metal'] for row in metal_rows):,}")
-    print(f"Excluded: {len(excluded_rows):,} images")
+    print(f"Eligible initial: {image_types['initial']:,}")
+    print(f"Eligible follow-up: {image_types['followup']:,}")
+    print(f"Eligible images: {len(main_rows):,}")
+    print(f"Eligible patients: {len({row['patient_id'] for row in main_rows}):,}")
+    print(f"Excluded images: {len(excluded_rows):,}")
 
     print("\nExclusion counts:")
-    for rule, count in sorted(reasons.items()):
+    for rule, count in sorted(exclusion_reasons.items()):
         print(f"  {rule}: {count:,}")
 
     print(f"\nOutput directory: {relative_path(OUTPUT)}/")

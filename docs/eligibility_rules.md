@@ -2,13 +2,12 @@
 
 ## 1. Purpose
 
-This document defines how the GRAZPEDWRI-DX dataset is divided into three mutually exclusive groups:
+This document defines how the GRAZPEDWRI-DX dataset is divided into two mutually exclusive groups:
 
-- **Main cohort:** Eligible initial and follow-up X-rays used in the main research experiments.
-- **Metal cohort:** All X-rays belonging to patients with at least one metal bounding-box annotation.
-- **Excluded:** Remaining X-rays that do not meet the main-cohort eligibility rules.
+- **Eligible cohort:** Eligible initial and follow-up X-rays used in the research experiments.
+- **Excluded:** X-rays that do not meet the eligibility rules.
 
-Every original image must belong to exactly one group. The original images, annotations, and metadata remain unchanged.
+Every original image must belong to exactly one group upon successful cohort construction. The original images, annotations, and metadata remain unchanged.
 
 ## 2. Data Sources
 
@@ -22,22 +21,7 @@ The Supervisely JSON files are the source for image tags and bounding-box annota
 
 The `study_number` field identifies the examination sequence within a patient. A higher study number indicates a later recorded examination.
 
-## 3. Metal Cohort
-
-### M1: Metal-associated patient exclusion
-
-If any image belonging to a patient contains at least one object with `classTitle = "metal"`, all images belonging to that patient are assigned to the metal cohort.
-
-- Evaluate M1 before main-cohort eligibility.
-- Reserve the entire patient, preventing overlap with the main cohort.
-- Cast tags and `foreignbody` objects do not trigger M1.
-- Metal-containing images are not considered invalid. Their exclusion defines the main study population and preserves a separate cohort for future analysis.
-
-**Output:** `data/processed/metal_cohort.csv`
-
-## 4. Main Cohort: Eligible Initial X-Rays
-
-Only patients not assigned to the metal cohort are considered.
+## 3. Eligible Initial X-Rays
 
 An image qualifies as an initial X-ray if it satisfies all three rules.
 
@@ -53,7 +37,7 @@ Cast-tagged initial images are allowed.
 
 An initial-tagged image that fails I2 or I3 is excluded rather than reclassified as a follow-up.
 
-## 5. Main Cohort: Eligible Follow-Up X-Rays
+## 4. Eligible Follow-Up X-Rays
 
 An image qualifies as a follow-up if it satisfies all six rules.
 
@@ -85,7 +69,7 @@ If one image has an `initial_exam` tag and another image in the same patient-stu
 - The untagged image fails F5 and is excluded unless it has already failed an earlier follow-up rule.
 - The initial-tagged image remains eligible if it satisfies I1–I3.
 
-## 6. Record Validity
+## 5. Record Validity
 
 Rules I3 and F6 require that:
 
@@ -96,25 +80,27 @@ Rules I3 and F6 require that:
 - Image dimensions agree with the annotation dimensions.
 - Fracture annotations have valid bounding-box coordinates, positive dimensions, and lie within the image boundaries.
 
-Images failing these checks must not be silently accepted or repaired. Any record-validity failures must be reported for investigation.
+Images failing these checks must not be silently accepted or repaired.
 
-## 7. Classification and Exclusion Order
+Dataset-level integrity errors that prevent reliable classification must stop cohort construction and be reported for investigation. Individual image-validity failures are recorded through the applicable eligibility rule.
 
-First, apply M1 to reserve all images belonging to metal-associated patients.
+## 6. Classification and Exclusion Order
 
-For the remaining images, use the presence of `initial_exam` to determine whether to evaluate initial rules (I1–I3) or follow-up rules (F1–F6).
+Use the presence of `initial_exam` to determine whether to evaluate initial rules (I1–I3) or follow-up rules (F1–F6).
 
-Evaluate the applicable rules in their listed order. If all pass, the image enters `cohort.csv`. Otherwise, it enters `excluded.csv`, with the **first failed rule** recorded in `failed_rule`.
+Evaluate the applicable rules in their listed order. If all pass, the image enters `cohort.csv`. Otherwise, it enters `excluded.csv`, with the first failed rule recorded in `failed_rule`.
 
-## 8. Required Outputs
+Neither cast status nor the presence of non-fracture object classes affects eligibility.
+
+## 7. Required Outputs
 
 The cohort-building script is `scripts/build_cohort.py`.
 
-It produces three CSV files under `data/processed/`.
+It produces two CSV files under `data/processed/`.
 
-### 8.1 `cohort.csv`
+### 7.1 `cohort.csv`
 
-Contains every eligible main-project image.
+Contains every eligible initial and follow-up image.
 
 | Column | Description |
 |---|---|
@@ -127,24 +113,9 @@ Contains every eligible main-project image.
 | `image_path` | Project-relative path to the original PNG |
 | `annotation_path` | Project-relative path to the original JSON |
 
-### 8.2 `metal_cohort.csv`
+### 7.2 `excluded.csv`
 
-Contains all images belonging to patients satisfying M1.
-
-| Column | Description |
-|---|---|
-| `filestem` | Unique image identifier |
-| `patient_id` | Patient identifier |
-| `study_number` | Examination sequence number |
-| `metal` | Whether the image contains a metal bounding box (0 or 1) |
-| `cast` | Cast-tag indicator (0 or 1) |
-| `fracture_count` | Number of fracture bounding boxes |
-| `image_path` | Project-relative path to the original PNG |
-| `annotation_path` | Project-relative path to the original JSON |
-
-### 8.3 `excluded.csv`
-
-Contains non-metal-cohort images that fail main eligibility.
+Contains all images that fail the eligibility rules.
 
 | Column | Description |
 |---|---|
@@ -157,19 +128,20 @@ Contains non-metal-cohort images that fail main eligibility.
 | `image_path` | Project-relative path to the original PNG |
 | `annotation_path` | Project-relative path to the original JSON |
 
-All three outputs use consistent, deterministic row ordering and project-relative paths.
+Both outputs use consistent, deterministic row ordering and project-relative paths.
 
-## 9. Scope and Limitations
+## 8. Scope and Limitations
 
 These eligibility rules define the research population. They do not determine whether a patient clinically has a fracture.
 
-An image may contain an AO fracture classification without an annotated fracture bounding box. Such images are not excluded solely for lacking fracture boxes.
-    - Reason: The dataset authors explain that a patient may have a confirmed fracture, but the fracture isn't clearly visible in every X-ray view.
+The project performs single-class object detection. Fracture is the only target class. All other object classes are ignored during YOLO-label conversion and do not affect image eligibility.
 
-Cast tags do not affect main-cohort eligibility.
+Images without annotated fracture bounding boxes remain eligible and serve as negative examples for fracture localization.
 
-Patients with metal annotations are excluded by study design, not because their X-rays are defective or unsuitable for fracture detection.
+An image may contain an AO fracture classification without an annotated fracture bounding box. Such images are not excluded solely for lacking fracture boxes because a confirmed fracture may not be clearly visible in every X-ray view.
 
-No train/validation/test assignments, pixel preprocessing, or YOLO-label conversion occur during cohort construction.
+Cast tags do not affect cohort eligibility. Cast status is retained for constructing the experimental arms later.
+
+No train/validation/test assignments, sampling, pixel preprocessing, or YOLO-label conversion occur during cohort construction.
 
 The original dataset remains unchanged.
