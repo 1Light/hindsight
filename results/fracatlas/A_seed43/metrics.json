@@ -1,0 +1,22 @@
+{
+  "experiment": "A",
+  "seed": 43,
+  "run_name": "A_seed43",
+  "checkpoint": "/home/nasir.degu/project/hindsight/checkpoints/A_seed43/weights/best.pt",
+  "dataset": "FracAtlas wrist subset",
+  "split": "test",
+  "images": 783,
+  "precision": 0.26666666666666666,
+  "recall": 0.015748031496062992,
+  "f1": 0.02973977695167286,
+  "map50": 0.01895422003290457,
+  "map50_95": 0.0057682656573794875,
+  "detection_confidence_threshold": 0.49146339297294617,
+  "threshold_selection": "frozen_from_validation",
+  "ap_confidence": 0.001,
+  "nms_iou": 0.7,
+  "matching_iou": 0.5,
+  "max_detections": 300,
+  "image_size": 1024,
+  "batch_size": 32
+}

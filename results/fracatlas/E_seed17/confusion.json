@@ -1,0 +1,9 @@
+{
+  "confidence_threshold": 0.47220736742019653,
+  "matching_iou": 0.5,
+  "detection_level": {
+    "tp": 1,
+    "fp": 3,
+    "fn": 253
+  }
+}
