@@ -7,3 +7,4 @@ torchvision==0.26.0
 ultralytics==8.4.216
 scikit-learn==1.9.1
 PyYAML==6.0.4
+pandas==3.1.2

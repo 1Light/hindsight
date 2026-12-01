@@ -1,23 +1,27 @@
-# Python virtual environment
+# Python virtual environments
 .venv/
+venv/
 
-# Raw and processed datasets
+# Raw and generated datasets
 data/
 
 # Python cache and compiled files
 __pycache__/
 *.py[cod]
+*.cache
 
 # Jupyter notebook checkpoints
 .ipynb_checkpoints/
 
-# macOS files
+# macOS system files
 .DS_Store
 
 # Environment variables and secrets
 .env
 .env.*
 
-# Pretrained YOLO & Checkpoints 
-models/pretrained/*.pt
-checkpoints/
+# Model weights
+*.pt
+
+# Generated training artifacts
+runs/
