@@ -1,0 +1,21 @@
+{
+  "experiment": "B",
+  "seed": 43,
+  "run_name": "B_seed43",
+  "checkpoint": "/home/nasir.degu/project/hindsight/checkpoints/B_seed43/weights/best.pt",
+  "split": "val",
+  "images": 1543,
+  "precision": 0.9152119700748129,
+  "recall": 0.8790419161676647,
+  "f1": 0.8967623701893708,
+  "map50": 0.9321105192470758,
+  "map50_95": 0.553364753243373,
+  "detection_confidence_threshold": 0.3342943787574768,
+  "threshold_selection": "maximize_validation_f1",
+  "ap_confidence": 0.001,
+  "nms_iou": 0.7,
+  "matching_iou": 0.5,
+  "max_detections": 300,
+  "image_size": 1024,
+  "batch_size": 32
+}
