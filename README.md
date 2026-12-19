@@ -14,6 +14,11 @@ This project was developed as part of ENG2440 — Medical Imaging and AI
 in Healthcare at Mohamed bin Zayed University of Artificial Intelligence
 (MBZUAI).
 
+## Project Documentation
+
+- [Full Research Report](docs/report.pdf)
+- [Project Presentation](docs/presentation.pdf)
+
 ## Research Questions
 
 1. Does including follow-up X-rays improve fracture detection on initial
@@ -367,6 +372,8 @@ hindsight/
 │   ├── eligibility_rules.md
 │   ├── experiment_log.md
 │   ├── patient_splits.csv
+│   ├── presentation.pdf
+│   ├── report.pdf
 │   ├── splitting_rules.md
 │   └── fractatlas/
 │       └── final_selected.txt
@@ -719,6 +726,22 @@ metrics are needed to assess model reliability.
 These findings highlight the importance of consistent preprocessing,
 robustness to differences between datasets, reliable confidence scores,
 and independent external validation in medical imaging research.
+
+## Dataset Licensing
+
+Both datasets are licensed under the [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/) license:
+
+- [GRAZPEDWRI-DX](https://doi.org/10.6084/m9.figshare.14825193) — [Nagy et al. (2022)](https://doi.org/10.1038/s41597-022-01328-z).
+- [FracAtlas](https://doi.org/10.6084/m9.figshare.22363012) — [Ismail et al. (2023)](https://doi.org/10.1038/s41597-023-02432-4).
+
+Radiographs reproduced in the report, presentation, and analysis notebook
+are attributed to their original dataset creators. Where applicable, images
+have been intensity-normalized, annotated with bounding boxes, or rotated
+for experimental analysis and visualization.
+
+The dataset licenses apply to the source dataset materials. Raw datasets
+are not redistributed in this repository. Patient re-identification is
+prohibited for GRAZPEDWRI-DX.
 
 ## References
 
